@@ -1,0 +1,230 @@
+
+# s44h-cti log collection
+# Initial configuration - destination will be added after platform selection.
+
+data_dir: /var/lib/vector
+
+sources:
+  system_journal:
+    type: journald
+    include_units:
+      - s44h-cti.service
+      - s44h-middleware.service
+      - caddy.service
+      - ssh.service
+      - init.scope
+    since_now: true
+
+  ssh_auth_log:
+    type: file
+    include:
+      - /var/log/auth.log
+    read_from: end
+
+  host_filesystem:
+    type: host_metrics
+    collectors:
+      - filesystem
+    filesystem:
+      mountpoints:
+        includes:
+          - "/"
+    scrape_interval_secs: 30
+
+transforms:
+  
+  parse_and_scrub_journal:
+    type: remap
+    inputs:
+      - system_journal
+    source: |
+      
+      raw_message = string!(.message)
+      parsed, parse_err = parse_json(raw_message)
+
+      if parse_err == null && is_object(parsed) {
+        # Recursively redact emails and bearer credentials.
+        parsed = redact!(parsed, filters: [
+          r'(?i)Bearer\s+[A-Za-z0-9._~+/-]+=*',
+          r'(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}'
+        ])
+
+        # Mask sensitive credential fields, including nested fields.
+        sanitized_json = encode_json(parsed)
+        sanitized_json = replace(
+          sanitized_json,
+          r'(?i)("(?:token|api_key|apikey|secret|password|access_token|refresh_token)"\s*:\s*)"(?:\\.|[^"\\])*"',
+          "$1\"[REDACTED]\""
+        )
+
+        # Mask sensitive query parameter values.
+        sanitized_json = replace(
+          sanitized_json,
+          r'(?i)(token|api_key|apikey|secret|password|access_token|refresh_token)=([^&"\\s]+)',
+          "$1=[REDACTED]"
+        )
+
+        parsed = parse_json!(sanitized_json)
+        . = merge!(., parsed)
+
+        # Replace the original raw JSON message.
+        .message = "Structured JSON log parsed and sanitized"
+
+        # Redact sensitive HTTP request headers.
+        if is_object(.request) && is_object(.request.headers) {
+          headers = object!(.request.headers)
+
+          for_each(headers) -> |key, value| {
+            if includes(
+              ["authorization", "cookie", "set-cookie", "x-api-key"],
+              downcase(key)
+            ) {
+              headers = set!(headers, [key], ["REDACTED"])
+            }
+          }
+
+              .request.headers = headers
+        }
+      } else {
+        # Sanitize non-JSON journal messages.
+        .message = redact(raw_message, filters: [
+          r'(?i)Bearer\s+[A-Za-z0-9._~+/-]+=*',
+          r'(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}',
+          r'(?i)(cookie|set-cookie|password|secret|token|api[_-]?key)[=: ]+\S+'
+        ])
+      }
+
+  scrub_ssh_auth:
+    type: remap
+    inputs:
+      - ssh_auth_log
+    source: |
+      .message = redact(
+        string!(.message),
+        filters: [
+          r'(?i)(password|token|secret|api[_-]?key)=\S+',
+          r'(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}'
+        ]
+      )
+
+      
+
+sinks:
+  local_debug:
+    type: console
+    inputs:
+      - parse_and_scrub_journal
+      - scrub_ssh_auth
+      - host_filesystem
+    encoding:
+      codec: json
+    target: stdout
+
+tests:
+  - name: "Preserve HTTP status and response duration"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          message: '{"level":"info","status":200,"duration":0.025,"request":{"method":"GET","uri":"/api/test"}}'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.status, 200)
+              assert_eq!(.duration, 0.025)
+              assert_eq!(.request.method, "GET")
+
+
+  - name: "Redact query token and preserve parameter names"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          message: '{"level":"info","request":{"uri":"/api/test?token=abc123&source=monitor"}}'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.request.uri, "/api/test?token=[REDACTED]&source=monitor")
+
+
+  - name: "Redact authorization and cookie headers"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          message: '{"level":"info","request":{"uri":"/api/test","headers":{"Authorization":["Bearer secret123"],"Cookie":["session=abc123"],"X-Api-Key":["key123"],"User-Agent":["test-agent"]}}}'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.request.headers.Authorization, ["REDACTED"])
+              assert_eq!(.request.headers.Cookie, ["REDACTED"])
+              assert_eq!(.request.headers."X-Api-Key", ["REDACTED"])
+              assert_eq!(.request.headers."User-Agent", ["test-agent"])
+
+
+  - name: "Redact email addresses"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          message: '{"level":"info","user_email":"alex@example.com","status":200}'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.user_email, "[REDACTED]")
+              assert_eq!(.status, 200)
+
+
+  - name: "Remove original raw JSON message"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          message: '{"level":"info","token":"supersecret123","status":200}'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "Structured JSON log parsed and sanitized")
+              assert!(!contains(string!(.message), "supersecret123"))
+              assert_eq!(.status, 200)
+
+
+  - name: "Redact top-level token field"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          message: '{"level":"info","token":"supersecret123","status":200}'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.token, "[REDACTED]")
+              assert_eq!(.status, 200)
+
+
+  - name: "Redact nested credentials"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          message: '{"level":"info","user":{"name":"Alex","password":"secret123"},"status":200}'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.user.password, "[REDACTED]")
+              assert_eq!(.user.name, "Alex")
+              assert_eq!(.status, 200)
