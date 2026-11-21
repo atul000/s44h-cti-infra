@@ -1,0 +1,20 @@
+
+[Unit]
+Description=s44h CTI filesystem usage check
+
+[Service]
+TimeoutStartSec=30s
+Type=oneshot
+User=s44h-logs
+Group=s44h-logs
+SuccessExitStatus=1
+ExecStart=/usr/local/libexec/s44h/check-disk-usage.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=s44h-disk-check
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadOnlyPaths=/opt/s44h-cti/data

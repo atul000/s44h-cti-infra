@@ -13,6 +13,7 @@ sources:
       - caddy.service
       - ssh.service
       - init.scope
+      - s44h-disk-check.service
     since_now: true
 
   ssh_auth_log:

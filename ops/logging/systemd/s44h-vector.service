@@ -1,0 +1,27 @@
+
+[Unit]
+Description=s44h CTI Vector log shipper
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=s44h-logs
+Group=s44h-logs
+EnvironmentFile=/etc/s44h-logging/grafana.env
+
+ExecStart=/usr/local/bin/vector --dangerously-allow-env-var-interpolation --config /etc/s44h-logging/vector.yaml
+
+Restart=on-failure
+RestartSec=10s
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+ReadOnlyPaths=/var/log /run/log/journal /var/log/journal
+StateDirectory=vector
+
+[Install]
+WantedBy=multi-user.target
