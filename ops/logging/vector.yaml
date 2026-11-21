@@ -54,14 +54,14 @@ transforms:
         sanitized_json = replace(
           sanitized_json,
           r'(?i)("(?:token|api_key|apikey|secret|password|access_token|refresh_token)"\s*:\s*)"(?:\\.|[^"\\])*"',
-          "$1\"[REDACTED]\""
+          "$$1\"[REDACTED]\""
         )
 
         # Mask sensitive query parameter values.
         sanitized_json = replace(
           sanitized_json,
           r'(?i)(token|api_key|apikey|secret|password|access_token|refresh_token)=([^&"\\s]+)',
-          "$1=[REDACTED]"
+          "$$1=[REDACTED]"
         )
 
         parsed = parse_json!(sanitized_json)
@@ -110,15 +110,27 @@ transforms:
       
 
 sinks:
-  local_debug:
-    type: console
+  grafana_loki:
+    type: loki
     inputs:
       - parse_and_scrub_journal
       - scrub_ssh_auth
-      - host_filesystem
+    endpoint: "${GRAFANA_LOKI_URL}"
+    path: /loki/api/v1/push
+    auth:
+      strategy: basic
+      user: "${GRAFANA_LOKI_USER}"
+      password: "${GRAFANA_LOKI_TOKEN}"
     encoding:
       codec: json
-    target: stdout
+    labels:
+      job: s44h-cti
+      host: srv2114673
+    compression: gzip
+    buffer:
+      type: disk
+      max_size: 536870912
+      when_full: drop_newest
 
 tests:
   - name: "Preserve HTTP status and response duration"
