@@ -22,15 +22,6 @@ sources:
       - /var/log/auth.log
     read_from: end
 
-  host_filesystem:
-    type: host_metrics
-    collectors:
-      - filesystem
-    filesystem:
-      mountpoints:
-        includes:
-          - "/"
-    scrape_interval_secs: 30
 
 transforms:
   

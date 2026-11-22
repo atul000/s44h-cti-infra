@@ -65,6 +65,14 @@ for source_file in "$VECTOR_SERVICE" "$VECTOR_CONFIG"; do
 done
 
 info "Vector configuration and service files verified."
+# Validate systemd unit files before installation.
+for unit_file in "$VECTOR_SERVICE" "$SOURCE_SERVICE" "$SOURCE_TIMER"; do
+    if [[ ! -f "$unit_file" ]]; then
+        fail "Missing systemd unit file: $unit_file"
+    fi
+done
+
+info "Systemd unit source files verified."
 
 # Verify the downloaded Vector archive before installation.
 if [[ ! -f "$VECTOR_ARCHIVE" ]]; then
@@ -75,12 +83,29 @@ if ! command -v sha256sum >/dev/null 2>&1; then
     fail "sha256sum is required to verify Vector."
 fi
 
-if ! printf '%s  %s\n' "$VECTOR_SHA256" "$VECTOR_ARCHIVE" |
-    sha256sum --check --status; then
+# Calculate and verify the Vector archive checksum.
+actual_sha256="$(sha256sum "$VECTOR_ARCHIVE")" ||
+    fail "Could not calculate Vector archive checksum."
+
+actual_sha256="${actual_sha256%% *}"
+
+if [[ "$actual_sha256" != "$VECTOR_SHA256" ]]; then
     fail "Vector archive SHA-256 verification failed."
 fi
 
 info "Vector archive SHA-256 verification passed."
+
+# Verify archive paths before extraction.
+if ! tar -tzf "$VECTOR_ARCHIVE" |
+    awk '
+        /^\// { bad = 1 }
+        /(^|\/)\.\.(\/|$)/ { bad = 1 }
+        END { exit bad }
+    '; then
+    fail "Vector archive contains unsafe paths."
+fi
+
+info "Vector archive path checks passed."
 
 # Extract the verified Vector archive into a temporary directory.
 VECTOR_TMP_DIR="$(mktemp -d)" ||
@@ -95,16 +120,21 @@ cleanup_vector() {
 
 trap cleanup_vector EXIT
 
-if ! tar -xzf "$VECTOR_ARCHIVE" -C "$VECTOR_TMP_DIR"; then
-    rm -rf -- "$VECTOR_TMP_DIR"
-    fail "Failed to extract Vector archive."
+# Extract only the verified Vector executable.
+if ! tar -xzf "$VECTOR_ARCHIVE" \
+    -C "$VECTOR_TMP_DIR" \
+    --no-same-owner \
+    --no-same-permissions \
+    ./vector-x86_64-unknown-linux-musl/bin/vector; then
+    fail "Failed to extract Vector executable."
 fi
 
 VECTOR_BINARY="$VECTOR_TMP_DIR/vector-x86_64-unknown-linux-musl/bin/vector"
 
-if [[ ! -f "$VECTOR_BINARY" || ! -x "$VECTOR_BINARY" ]]; then
-    rm -rf -- "$VECTOR_TMP_DIR"
-    fail "Vector executable missing or not executable."
+if [[ ! -f "$VECTOR_BINARY" ||
+      -L "$VECTOR_BINARY" ||
+      ! -x "$VECTOR_BINARY" ]]; then
+    fail "Vector executable is missing, is a symlink, or is not executable."
 fi
 
 info "Vector executable extracted successfully."
@@ -136,14 +166,15 @@ done
 info "Disk-monitoring source files verified."
 
 
-
 # Check for conflicting systemd units before installing anything.
 for unit_name in s44h-disk-check.service s44h-disk-check.timer; do
     target="/etc/systemd/system/$unit_name"
 
     if [[ -e "$target" || -L "$target" ]]; then
-        if ! cmp -s "$SCRIPT_DIR/systemd/$unit_name" "$target"; then
-            fail "Existing systemd unit differs: $target. Manual review required."
+        if [[ -L "$target" ]] ||
+            [[ ! -f "$target" ]] ||
+            ! cmp -s "$SCRIPT_DIR/systemd/$unit_name" "$target"; then
+            fail "Existing systemd unit is unsafe or differs: $target. Manual review required."
         fi
     fi
 done
@@ -195,8 +226,10 @@ fi
 TARGET_SCRIPT="/usr/local/libexec/s44h/check-disk-usage.sh"
 
 if [[ -e "$TARGET_SCRIPT" || -L "$TARGET_SCRIPT" ]]; then
-    if ! cmp -s "$SOURCE_SCRIPT" "$TARGET_SCRIPT"; then
-        fail "Existing monitoring script differs: $TARGET_SCRIPT. Manual review required."
+    if [[ -L "$TARGET_SCRIPT" ]] ||
+       [[ ! -f "$TARGET_SCRIPT" ]] ||
+       ! cmp -s "$SOURCE_SCRIPT" "$TARGET_SCRIPT"; then
+        fail "Existing monitoring script is unsafe or differs: $TARGET_SCRIPT. Manual review required."
     fi
 fi
 
@@ -220,6 +253,16 @@ if [[ -f "$GRAFANA_ENV_TARGET" ]]; then
 
     info "Grafana credential ownership and permissions verified."
 fi
+
+# Validate Vector configuration before installing files.
+if ! "$VECTOR_BINARY" validate \
+    --no-environment \
+    --dangerously-allow-env-var-interpolation \
+    "$VECTOR_CONFIG"; then
+    fail "Vector configuration validation failed."
+fi
+
+info "Vector configuration validation passed."
 
 # Install the verified Vector executable.
 if ! install -D -o root -g root -m 0755 \
@@ -266,3 +309,20 @@ if ! install -D -o root -g root -m 0644 \
 fi
 
 info "Disk-monitoring files installed successfully."
+
+ # Reload systemd to recognize the installed unit files.
+if ! systemctl daemon-reload; then
+    fail "Failed to reload systemd."
+fi
+
+info "Systemd configuration reloaded."
+
+# Verify the installed systemd unit files.
+if ! systemd-analyze verify \
+    /etc/systemd/system/s44h-vector.service \
+    /etc/systemd/system/s44h-disk-check.service \
+    /etc/systemd/system/s44h-disk-check.timer; then
+    fail "Systemd unit verification failed."
+fi
+
+info "Systemd unit verification completed."

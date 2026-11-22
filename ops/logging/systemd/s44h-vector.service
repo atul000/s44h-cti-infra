@@ -20,7 +20,7 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 
-ReadOnlyPaths=/var/log /run/log/journal /var/log/journal
+ReadOnlyPaths=/var/log -/run/log/journal -/var/log/journal
 StateDirectory=vector
 
 [Install]
