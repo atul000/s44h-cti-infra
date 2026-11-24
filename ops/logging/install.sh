@@ -3,8 +3,88 @@
 # s44h-cti logging installer
 # For reviewed execution on Ubuntu as root.
 
+set -e
 set -u
 set -o pipefail
+
+# Track files created during this installation attempt.
+CREATED_FILES=()
+# Record the filesystem identity of files created by this installer.
+declare -A CREATED_FILE_IDS=()
+INSTALL_COMMITTED=false
+
+
+
+# Record a destination only if it does not already exist.
+track_new_file() {
+    local target="$1"
+
+    if [[ ! -e "$target" && ! -L "$target" ]]; then
+        CREATED_FILES+=("$target")
+    fi
+}
+
+# Install a file without overwriting an existing destination.
+safe_install_file() {
+    local source="$1"
+    local target="$2"
+    local mode="$3"
+    local target_dir
+    local staged_file
+
+    target_dir="$(dirname -- "$target")"
+
+    # Preserve an existing file if its contents already match.
+    if [[ -e "$target" || -L "$target" ]]; then
+        if [[ -L "$target" || ! -f "$target" ]]; then
+            fail "Existing destination is unsafe: $target"
+        fi
+
+        if ! cmp -s "$source" "$target"; then
+            fail "Existing destination differs: $target"
+        fi
+
+        info "Existing file matches; skipping: $target"
+        return 0
+    fi
+
+    # Do not create directories implicitly.
+    if [[ ! -d "$target_dir" || -L "$target_dir" ]]; then
+        fail "Destination directory is missing or unsafe: $target_dir"
+    fi
+
+    # Stage a complete file in the destination directory.
+    staged_file="$(mktemp "$target_dir/.s44h-install.XXXXXXXX")" ||
+        fail "Could not create staging file in $target_dir"
+
+    if ! install -o root -g root -m "$mode" "$source" "$staged_file"; then
+        rm -f -- "$staged_file"
+        fail "Could not stage file: $target"
+    fi
+
+
+    # Block handled interruption signals during publication and tracking.
+    local previous_traps
+    previous_traps="$(trap -p INT TERM HUP)"
+
+    trap '' INT TERM HUP
+
+    if ! ln -- "$staged_file" "$target"; then
+        eval "$previous_traps"
+        rm -f -- "$staged_file"
+        fail "Destination already exists or cannot be created: $target"
+    fi
+
+    CREATED_FILES+=("$target")
+    CREATED_FILE_IDS["$target"]="$(stat -c '%d:%i' -- "$target")"
+    # Remove the temporary staging link after successful installation.
+    if ! rm -f -- "$staged_file"; then
+        printf 'WARNING: Could not remove staging file: %s\n' "$staged_file" >&2
+    fi
+
+    eval "$previous_traps"
+
+}
 
 fail() {
     printf 'ERROR: %s\n' "$1" >&2
@@ -19,6 +99,13 @@ info() {
 if [[ "$(uname -s)" != "Linux" ]]; then
     fail "This installer must run on Linux."
 fi
+
+# Verify CPU architecture.
+if [[ "$(uname -m)" != "x86_64" ]]; then
+    fail "This installer requires Linux x86_64."
+fi
+
+info "Linux x86_64 architecture verified."
 
 # Verify root privileges.
 if [[ "$EUID" -ne 0 ]]; then
@@ -113,12 +200,42 @@ VECTOR_TMP_DIR="$(mktemp -d)" ||
 
 # Remove temporary extraction files when the installer exits.
 cleanup_vector() {
-    if [[ -n "${VECTOR_TMP_DIR:-}" && -d "$VECTOR_TMP_DIR" ]]; then
-        rm -rf -- "$VECTOR_TMP_DIR"
+    local exit_status=$?
+
+    # Roll back newly created files if installation failed.
+    if [[ "$exit_status" -ne 0 && "$INSTALL_COMMITTED" != true ]]; then
+        for file in "${CREATED_FILES[@]}"; do
+            if [[ -f "$file" && ! -L "$file" ]]; then
+                if ! rm -f -- "$file"; then
+                    printf 'WARNING: Could not remove during rollback: %s\n' "$file" >&2
+                fi
+            fi
+        done
+
+        # Refresh systemd after rollback.
+        if [[ ${#CREATED_FILES[@]} -gt 0 ]]; then
+            if ! systemctl daemon-reload; then
+                printf 'WARNING: systemd reload failed during rollback.\n' >&2
+            fi
+        fi
     fi
+
+    # Remove temporary Vector extraction files.
+    if [[ -n "${VECTOR_TMP_DIR:-}" && -d "$VECTOR_TMP_DIR" ]]; then
+        if ! rm -rf -- "$VECTOR_TMP_DIR"; then
+            printf 'WARNING: Could not remove temporary directory: %s\n' "$VECTOR_TMP_DIR" >&2
+        fi
+    fi
+
+    return "$exit_status"
 }
 
 trap cleanup_vector EXIT
+
+# Convert interruptions into failed exits so cleanup can run.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 # Extract only the verified Vector executable.
 if ! tar -xzf "$VECTOR_ARCHIVE" \
@@ -264,49 +381,40 @@ fi
 
 info "Vector configuration validation passed."
 
-# Install the verified Vector executable.
-if ! install -D -o root -g root -m 0755 \
-    "$VECTOR_BINARY" "$VECTOR_TARGET"; then
-    fail "Failed to install Vector executable."
-fi
+# Install the verified Vector executable safely.
+safe_install_file "$VECTOR_BINARY" "$VECTOR_TARGET" 0755
 
-info "Vector executable installed successfully."
+info "Vector executable installation completed."
 
-# Install the Vector configuration.
-if ! install -D -o root -g root -m 0644 \
-    "$VECTOR_CONFIG" "$VECTOR_CONFIG_TARGET"; then
-    fail "Failed to install Vector configuration."
-fi
+# Install the Vector configuration safely.
+
+safe_install_file "$VECTOR_CONFIG" "$VECTOR_CONFIG_TARGET" 0644
+
+info "Vector configuration installation completed."
 
 info "Vector configuration installed successfully."
 
-# Install the Vector systemd service.
-if ! install -D -o root -g root -m 0644 \
-    "$VECTOR_SERVICE" "$VECTOR_SERVICE_TARGET"; then
-    fail "Failed to install Vector systemd service."
-fi
+# Install the Vector systemd service safely.
+safe_install_file "$VECTOR_SERVICE" "$VECTOR_SERVICE_TARGET" 0644
+info "Vector systemd service installation completed."
 
 info "Vector systemd service installed successfully."
 
-# Install the script with root ownership and executable permissions.
-if ! install -D -o root -g root -m 0755 \
-    "$SOURCE_SCRIPT" \
-    /usr/local/libexec/s44h/check-disk-usage.sh; then
-    fail "Failed to install disk-monitoring script."
-fi
+# Install the disk-monitoring script safely.
+safe_install_file "$SOURCE_SCRIPT" "$TARGET_SCRIPT" 0755
+info "Disk-monitoring script installation completed."
 
-# Install systemd unit files.
-if ! install -D -o root -g root -m 0644 \
+# Install the disk-monitoring service safely.
+safe_install_file \
     "$SOURCE_SERVICE" \
-    /etc/systemd/system/s44h-disk-check.service; then
-    fail "Failed to install disk-monitoring service."
-fi
+    "/etc/systemd/system/s44h-disk-check.service" \
+    0644
 
-if ! install -D -o root -g root -m 0644 \
+# Install the disk-monitoring timer safely.
+safe_install_file \
     "$SOURCE_TIMER" \
-    /etc/systemd/system/s44h-disk-check.timer; then
-    fail "Failed to install disk-monitoring timer."
-fi
+    "/etc/systemd/system/s44h-disk-check.timer" \
+    0644
 
 info "Disk-monitoring files installed successfully."
 
@@ -326,3 +434,8 @@ if ! systemd-analyze verify \
 fi
 
 info "Systemd unit verification completed."
+
+# Installation completed successfully.
+INSTALL_COMMITTED=true
+
+info "Installation completed successfully. Services were not started."
