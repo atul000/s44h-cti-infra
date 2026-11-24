@@ -9,6 +9,7 @@ set -o pipefail
 
 # Track files created during this installation attempt.
 CREATED_FILES=()
+STAGED_FILES=()
 # Record the filesystem identity of files created by this installer.
 declare -A CREATED_FILE_IDS=()
 INSTALL_COMMITTED=false
@@ -56,6 +57,7 @@ safe_install_file() {
     # Stage a complete file in the destination directory.
     staged_file="$(mktemp "$target_dir/.s44h-install.XXXXXXXX")" ||
         fail "Could not create staging file in $target_dir"
+    STAGED_FILES+=("$staged_file")
 
     if ! install -o root -g root -m "$mode" "$source" "$staged_file"; then
         rm -f -- "$staged_file"
@@ -63,26 +65,30 @@ safe_install_file() {
     fi
 
 
-    # Block handled interruption signals during publication and tracking.
-    local previous_traps
-    previous_traps="$(trap -p INT TERM HUP)"
+    # Record the staging file identity before publication.
+    local staged_id
 
-    trap '' INT TERM HUP
+    if ! staged_id="$(stat -c '%d:%i' -- "$staged_file")"; then
+        rm -f -- "$staged_file"
+        fail "Could not determine staging file identity: $target"
+    fi
 
-    if ! ln -- "$staged_file" "$target"; then
-        eval "$previous_traps"
+    # Register rollback information before publication.
+    CREATED_FILE_IDS["$target"]="$staged_id"
+    CREATED_FILES+=("$target")
+
+    # Publish without overwriting an existing destination.
+    if ! ln -T -- "$staged_file" "$target"; then
         rm -f -- "$staged_file"
         fail "Destination already exists or cannot be created: $target"
     fi
 
-    CREATED_FILES+=("$target")
-    CREATED_FILE_IDS["$target"]="$(stat -c '%d:%i' -- "$target")"
-    # Remove the temporary staging link after successful installation.
+
+
+    # Remove the temporary staging link.
     if ! rm -f -- "$staged_file"; then
         printf 'WARNING: Could not remove staging file: %s\n' "$staged_file" >&2
     fi
-
-    eval "$previous_traps"
 
 }
 
@@ -113,7 +119,7 @@ if [[ "$EUID" -ne 0 ]]; then
 fi
 
 # Verify required commands.
-for command_name in install systemctl systemd-analyze id cmp df awk tar mktemp sha256sum; do
+for command_name in install systemctl systemd-analyze id cmp df awk tar mktemp sha256sum stat ln dirname rm; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
         fail "Required command not found: $command_name"
     fi
@@ -201,14 +207,33 @@ VECTOR_TMP_DIR="$(mktemp -d)" ||
 # Remove temporary extraction files when the installer exits.
 cleanup_vector() {
     local exit_status=$?
+    local file expected_id current_id
 
     # Roll back newly created files if installation failed.
     if [[ "$exit_status" -ne 0 && "$INSTALL_COMMITTED" != true ]]; then
         for file in "${CREATED_FILES[@]}"; do
-            if [[ -f "$file" && ! -L "$file" ]]; then
-                if ! rm -f -- "$file"; then
-                    printf 'WARNING: Could not remove during rollback: %s\n' "$file" >&2
-                fi
+            expected_id="${CREATED_FILE_IDS[$file]:-}"
+
+            if [[ -z "$expected_id" ]]; then
+                continue
+            fi
+
+            if [[ ! -f "$file" || -L "$file" ]]; then
+                continue
+            fi
+
+            if ! current_id="$(stat -c '%d:%i' -- "$file")"; then
+                printf 'WARNING: Cannot inspect file: %s\n' "$file" >&2
+                continue
+            fi
+
+            if [[ "$current_id" != "$expected_id" ]]; then
+                printf 'WARNING: File changed; preserving: %s\n' "$file" >&2
+                continue
+            fi
+
+            if ! rm -f -- "$file"; then
+                printf 'WARNING: Rollback failed: %s\n' "$file" >&2
             fi
         done
 
@@ -219,6 +244,17 @@ cleanup_vector() {
             fi
         fi
     fi
+
+    # Clean up temporary staging files.
+    local staged
+
+    for staged in "${STAGED_FILES[@]}"; do
+        if [[ -f "$staged" && ! -L "$staged" ]]; then
+            if ! rm -f -- "$staged"; then
+                printf 'WARNING: Could not remove staging file: %s\n' "$staged" >&2
+            fi
+        fi
+    done
 
     # Remove temporary Vector extraction files.
     if [[ -n "${VECTOR_TMP_DIR:-}" && -d "$VECTOR_TMP_DIR" ]]; then
