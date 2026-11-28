@@ -1,0 +1,352 @@
+apiVersion: 1
+groups:
+    - orgId: 1
+      name: s44h-test-alerts
+      folder: S44H-CTI-Test
+      interval: 1m
+      rules:
+        - uid: dg5boocxxsutcf
+          title: S44H - HTTP 5xx Error Rate - TEST
+          condition: C
+          data:
+            - refId: A
+              queryType: instant
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: grafanacloud-logs
+              model:
+                datasource:
+                    type: loki
+                    uid: grafanacloud-logs
+                editorMode: code
+                expr: |-
+                    100 *
+                    (
+                      sum(count_over_time(
+                        {job="s44h-cti-test"} | json
+                        | status >= 500 | status < 600
+                        | __error__="" [5m]
+                      )) or vector(0)
+                    )
+                    /
+                    sum(count_over_time(
+                      {job="s44h-cti-test"} | json
+                      | status >= 100 | status < 600
+                      | __error__="" [5m]
+                    ))
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                queryType: instant
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 1
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 1m
+          annotations:
+            description: The HTTP 5xx error rate has exceeded 1% within the last 5 minutes. Check Caddy access logs, application health, and middleware errors. This alert currently monitors synthetic test logs only.
+            summary: '[TEST] High HTTP 5xx error rate detected'
+          labels:
+            environment: test
+            project: s44h-cti
+            severity: page
+          isPaused: true
+          notification_settings:
+            receiver: s44h-test-telegram
+        - uid: bg5cs02l2yzuoe
+          title: S44H - Service Down - TEST
+          condition: C
+          data:
+            - refId: A
+              queryType: instant
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: grafanacloud-logs
+              model:
+                datasource:
+                    type: loki
+                    uid: grafanacloud-logs
+                editorMode: code
+                expr: sum(count_over_time({job="s44h-service-test", environment="test", service_name="s44h-cti"}[10m])) or vector(0)
+                hide: false
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                queryType: instant
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 1
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: NoData
+          execErrState: Error
+          annotations:
+            description: No logs have been received from the simulated s44h-cti service in the last 10 minutes. Check service status, Vector log collection, and Loki connectivity.
+            summary: '[TEST] S44H application service may be down'
+          labels:
+            environment: test
+            project: s44h-cti
+            severity: page
+          isPaused: false
+          notification_settings:
+            receiver: s44h-test-telegram
+        - uid: ag5cszstgq51cf
+          title: S44H - Disk Usage - TEST
+          condition: C
+          data:
+            - refId: A
+              queryType: instant
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: grafanacloud-logs
+              model:
+                datasource:
+                    type: loki
+                    uid: grafanacloud-logs
+                editorMode: code
+                expr: |-
+                    last_over_time(
+                      {job="s44h-disk-test", environment="test"}
+                      | json
+                      | unwrap usage_percent
+                      | __error__="" [5m]
+                    ) by (host)
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                queryType: instant
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 80
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: NoData
+          execErrState: Error
+          annotations:
+            description: Disk usage has exceeded the configured threshold of 80%. Check filesystem utilization, available disk space, and large log files.
+            summary: '[TEST] S44H disk usage exceeds 80%'
+          labels:
+            environment: test
+            project: s44h-cti
+            severity: warn
+          isPaused: true
+          notification_settings:
+            receiver: s44h-test-telegram
+        - uid: ag5f5lr5wmw3ka
+          title: S44H - SSH Brute Force - TEST   4.
+          condition: C
+          data:
+            - refId: A
+              queryType: instant
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: grafanacloud-logs
+              model:
+                datasource:
+                    type: loki
+                    uid: grafanacloud-logs
+                editorMode: code
+                expr: |-
+                    sum by (src_ip) (
+                      count_over_time(
+                        {job="s44h-ssh-test", environment="test"}
+                        | json
+                        | event="failed_login"
+                        | src_ip!=""
+                        | __error__="" [10m]
+                      )
+                    )
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                queryType: instant
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 20
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          annotations:
+            description: 'SSH failed login count for IP {{ $labels.src_ip }}: {{ $values.A.Value }} within the last 10 minutes. Alert threshold: more than 20 failed attempts. Review authentication logs and investigate suspicious activity.'
+            summary: '[TEST] SSH brute force activity detected'
+          labels:
+            environment: test
+            project: s44h-cti
+            severity: info
+          isPaused: false
+          notification_settings:
+            receiver: s44h-test-telegram
+        - uid: ag5f7ywkr5qf4a
+          title: S44H - Middleware Errors - TEST
+          condition: C
+          data:
+            - refId: A
+              queryType: instant
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: grafanacloud-logs
+              model:
+                datasource:
+                    type: loki
+                    uid: grafanacloud-logs
+                editorMode: code
+                expr: |-
+                    (
+                      sum(count_over_time(
+                        {job="s44h-middleware-test", environment="test"}
+                        | json
+                        | level="error"
+                        | __error__="" [5m]
+                      )) or vector(0)
+                    )
+                    -
+                    (
+                      (
+                        sum(count_over_time(
+                          {job="s44h-middleware-test", environment="test"}
+                          | json
+                          | level="error"
+                          | __error__="" [7d] offset 5m
+                        )) or vector(0)
+                      ) / 2016
+                    )
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                queryType: instant
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: NoData
+          execErrState: Error
+          annotations:
+            description: The middleware error count within the last 5 minutes has exceeded the seven-day historical average. Review middleware logs and investigate application errors. This rule currently monitors synthetic test logs only.
+            summary: '[TEST] S44H middleware errors exceed seven-day baseline'
+          labels:
+            environment: test
+            project: s44h-cti
+            severity: warn
+          isPaused: false
+          notification_settings:
+            receiver: s44h-test-telegram
