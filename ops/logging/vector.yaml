@@ -5,6 +5,10 @@
 data_dir: /var/lib/vector
 
 sources:
+  vector_internal_metrics:
+    type: internal_metrics
+    scrape_interval_secs: 30
+
   system_journal:
     type: journald
     include_units:
@@ -30,7 +34,21 @@ transforms:
     inputs:
       - system_journal
     source: |
-      
+      .log_origin = "journald"
+      # Identify the service that generated the log.
+      unit = to_string(._SYSTEMD_UNIT) ?? ""
+
+      service_names = {
+        "s44h-cti.service": "s44h-cti",
+        "s44h-middleware.service": "s44h-middleware",
+        "caddy.service": "caddy",
+        "ssh.service": "ssh",
+        "s44h-disk-check.service": "disk-check",
+        "init.scope": "system"
+      }
+
+      service = get(service_names, [unit]) ?? null
+      .service_name = to_string(service) ?? "unknown"
       raw_message = string!(.message)
       parsed, parse_err = parse_json(raw_message)
 
@@ -41,49 +59,106 @@ transforms:
           r'(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}'
         ])
 
-        # Mask sensitive credential fields, including nested fields.
-        sanitized_json = encode_json(parsed)
-        sanitized_json = replace(
-          sanitized_json,
-          r'(?i)("(?:token|api_key|apikey|secret|password|access_token|refresh_token)"\s*:\s*)"(?:\\.|[^"\\])*"',
-          "$$1\"[REDACTED]\""
-        )
+        # Redact sensitive fields, including nested credentials.
+        sensitive_fields = [
+          "token",
+          "api_key",
+          "apikey",
+          "api-key",
+          "secret",
+          "password",
+          "passwd",
+          "access_token",
+          "refresh_token",
+          "client_secret",
+          "private_key",
+          "session_token",
+          "authorization"
+        ]
 
-        # Mask sensitive query parameter values.
-        sanitized_json = replace(
-          sanitized_json,
-          r'(?i)(token|api_key|apikey|secret|password|access_token|refresh_token)=([^&"\\s]+)',
-          "$$1=[REDACTED]"
-        )
+        parsed = map_values(object!(parsed), recursive: true) -> |value| {
+          if is_object(value) {
+            for_each(object!(value)) -> |key, field_value| {
+              if includes(sensitive_fields, downcase(key)) {
+                value = set!(value, [key], "[REDACTED]")
+              }
+            }
+          }
+          value
+        }
 
-        parsed = parse_json!(sanitized_json)
-        . = merge!(., parsed)
+        # Redact sensitive fields at the root level.
+        for_each(parsed) -> |key, value| {
+          if includes(sensitive_fields, downcase(key)) {
+            parsed = set!(parsed, [key], "[REDACTED]")
+          }
+        }
 
+        # Mask all query parameter values in the request URI.
+        if is_string(parsed.request.uri) {
+          parsed.request.uri = replace(
+            string!(parsed.request.uri),
+            r'([?&][^?&=#]+)=[^&#]*',
+            "$$1=[REDACTED]"
+          )
+        }
+        . = merge(., parsed)
+        .log_origin = "journald"
+        .service_name = to_string(service) ?? "unknown"
         # Replace the original raw JSON message.
         .message = "Structured JSON log parsed and sanitized"
 
         # Redact sensitive HTTP request headers.
-        if is_object(.request) && is_object(.request.headers) {
-          headers = object!(.request.headers)
+        sensitive_headers = [
+          "authorization",
+          "proxy-authorization",
+          "cookie",
+          "set-cookie",
+          "x-api-key",
+          "x-auth-token",
+          "x-access-token"
+        ]
 
-          for_each(headers) -> |key, value| {
-            if includes(
-              ["authorization", "cookie", "set-cookie", "x-api-key"],
-              downcase(key)
-            ) {
-              headers = set!(headers, [key], ["REDACTED"])
-            }
+      if is_object(.request.headers) {
+        headers = object!(.request.headers)
+
+        for_each(headers) -> |key, value| {
+          if includes(sensitive_headers, downcase(key)) {
+            headers = set!(headers, [key], ["REDACTED"])
           }
-
-              .request.headers = headers
         }
+
+        .request.headers = headers
+      }
+
+      if is_object(.resp_headers) {
+        headers = object!(.resp_headers)
+
+        for_each(headers) -> |key, value| {
+          if includes(sensitive_headers, downcase(key)) {
+            headers = set!(headers, [key], ["REDACTED"])
+          }
+        }
+
+                  .resp_headers = headers
+        }
+
       } else {
-        # Sanitize non-JSON journal messages.
-        .message = redact(raw_message, filters: [
-          r'(?i)Bearer\s+[A-Za-z0-9._~+/-]+=*',
+        # Remove sensitive information from plain-text logs.
+        cleaned = replace(
+          raw_message,
+          r'([?&][^?&=#\s]+)=[^&#\s]*',
+          "$$1=[REDACTED]"
+        )
+
+        cleaned = redact(cleaned, filters: [
+          r'(?i)(Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*',
           r'(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}',
-          r'(?i)(cookie|set-cookie|password|secret|token|api[_-]?key)[=: ]+\S+'
+          r'(?i)(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=][^\r\n]*',
+          r'(?i)(?:^|[ \t])(?:password|passwd|secret|token|api[_-]?key|client_secret|private_key|session_token|access_token|refresh_token)\s*[:=]\s*(?:"[^"]*"|[^\s,;&]+)'
         ])
+
+        .message = cleaned
       }
 
   scrub_ssh_auth:
@@ -91,17 +166,35 @@ transforms:
     inputs:
       - ssh_auth_log
     source: |
+      .log_origin = "auth_log"
+      .service_name = "ssh"
+      # Extract failed SSH login events and source IP.
+      ssh_event, err = parse_regex(
+        string!(.message),
+        r'Failed (?:password|publickey) for (?:invalid user )?.+? from (?P<src_ip>[0-9a-fA-F:.]+) port [0-9]+'
+      )
+
+      if err == null {
+        .event = "failed_login"
+        .src_ip = ssh_event.src_ip
+      }
       .message = redact(
         string!(.message),
         filters: [
-          r'(?i)(password|token|secret|api[_-]?key)=\S+',
-          r'(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}'
+          r'(?i)(Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*',
+          r'(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}',
+          r'(?i)(?:password|passwd|token|secret|api[_-]?key|client_secret|private_key|session_token)\s*[:=]\s*(?:"[^"]*"|[^\s,;]+)'
         ]
       )
 
       
 
 sinks:
+  vector_metrics:
+    type: prometheus_exporter
+    inputs:
+      - vector_internal_metrics
+    address: "127.0.0.1:9598"
   grafana_loki:
     type: loki
     inputs:
@@ -118,6 +211,9 @@ sinks:
     labels:
       job: s44h-cti
       host: srv2114673
+      environment: production
+      service_name: "{{ service_name }}"
+      log_origin: "{{ log_origin }}"
     compression: gzip
     buffer:
       type: disk
@@ -141,7 +237,7 @@ tests:
               assert_eq!(.request.method, "GET")
 
 
-  - name: "Redact query token and preserve parameter names"
+  - name: "Redact all query values and preserve parameter names"
     inputs:
       - insert_at: parse_and_scrub_journal
         type: log
@@ -152,7 +248,7 @@ tests:
         conditions:
           - type: vrl
             source: |
-              assert_eq!(.request.uri, "/api/test?token=[REDACTED]&source=monitor")
+              assert_eq!(.request.uri, "/api/test?token=[REDACTED]&source=[REDACTED]")
 
 
   - name: "Redact authorization and cookie headers"
@@ -232,3 +328,243 @@ tests:
               assert_eq!(.user.password, "[REDACTED]")
               assert_eq!(.user.name, "Alex")
               assert_eq!(.status, 200)
+
+
+  - name: "Redact sensitive response headers"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          message: '{"status":200,"duration":0.025,"resp_headers":{"Set-Cookie":["session=abc123"],"X-Auth-Token":["secret123"],"Content-Type":["application/json"]}}'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.resp_headers."Set-Cookie", ["REDACTED"])
+              assert_eq!(.resp_headers."X-Auth-Token", ["REDACTED"])
+              assert_eq!(.resp_headers."Content-Type", ["application/json"])
+              assert_eq!(.status, 200)
+              assert_eq!(.duration, 0.025)
+
+  - name: "Redact additional credential fields"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          message: '{"status":200,"client_secret":"secret123","Session_Token":"abc123","user":{"passwd":"test123","private_key":"key123","name":"Alex"}}'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.client_secret, "[REDACTED]")
+              assert_eq!(.Session_Token, "[REDACTED]")
+              assert_eq!(.user.passwd, "[REDACTED]")
+              assert_eq!(.user.private_key, "[REDACTED]")
+              assert_eq!(.user.name, "Alex")
+              assert_eq!(.status, 200)
+
+  - name: "Redact non-string and deeply nested credentials"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          message: '{"token":123456,"credentials":{"api_key":["key1","key2"],"nested":{"secret":{"value":"hidden"}}},"users":[{"password":"test123","name":"Alex"}],"status":200}'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.token, "[REDACTED]")
+              assert_eq!(.credentials.api_key, "[REDACTED]")
+              assert_eq!(.credentials.nested.secret, "[REDACTED]")
+              assert_eq!(.users[0].password, "[REDACTED]")
+              assert_eq!(.users[0].name, "Alex")
+              assert_eq!(.status, 200)
+
+  - name: "Redact credentials and emails in plain-text logs"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          message: 'Login failed for alex@example.com password=secret123 token=abc123'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert!(!contains(string!(.message), "alex@example.com"))
+              assert!(!contains(string!(.message), "secret123"))
+              assert!(!contains(string!(.message), "abc123"))
+              assert!(contains(string!(.message), "Login failed"))
+
+  - name: "Redact URL values in plain-text logs"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          message: 'GET /api/test?token=abc123&source=monitor'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "GET /api/test?token=[REDACTED]&source=[REDACTED]")
+
+
+  - name: "Redact sensitive information in SSH logs"
+    inputs:
+      - insert_at: scrub_ssh_auth
+        type: log
+        log_fields:
+          message: 'Authentication failed for alex@example.com password=secret123 token=abc123'
+    outputs:
+      - extract_from: scrub_ssh_auth
+        conditions:
+          - type: vrl
+            source: |
+              assert!(!contains(string!(.message), "alex@example.com"))
+              assert!(!contains(string!(.message), "secret123"))
+              assert!(!contains(string!(.message), "abc123"))
+
+  - name: "Preserve SSH failed login details"
+    inputs:
+      - insert_at: scrub_ssh_auth
+        type: log
+        log_fields:
+          message: 'Failed password for invalid user admin from 192.0.2.10 port 54321 ssh2'
+    outputs:
+      - extract_from: scrub_ssh_auth
+        conditions:
+          - type: vrl
+            source: |
+              assert!(contains(string!(.message), "Failed password"))
+              assert!(contains(string!(.message), "192.0.2.10"))
+              assert!(contains(string!(.message), "port 54321"))
+
+  - name: "Parse failed SSH password login"
+    inputs:
+      - insert_at: scrub_ssh_auth
+        type: log
+        log_fields:
+          message: 'Failed password for invalid user admin from 192.0.2.10 port 54321 ssh2'
+    outputs:
+      - extract_from: scrub_ssh_auth
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event, "failed_login")
+              assert_eq!(.src_ip, "192.0.2.10")
+
+  - name: "Parse failed SSH public key login with IPv6"
+    inputs:
+      - insert_at: scrub_ssh_auth
+        type: log
+        log_fields:
+          message: 'Failed publickey for admin from 2001:db8::10 port 54321 ssh2'
+    outputs:
+      - extract_from: scrub_ssh_auth
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event, "failed_login")
+              assert_eq!(.src_ip, "2001:db8::10")
+
+  - name: "Do not classify successful SSH login as failed"
+    inputs:
+      - insert_at: scrub_ssh_auth
+        type: log
+        log_fields:
+          message: 'Accepted publickey for admin from 192.0.2.10 port 54321 ssh2'
+    outputs:
+      - extract_from: scrub_ssh_auth
+        conditions:
+          - type: vrl
+            source: |
+              assert!(!exists(.event))
+              assert!(!exists(.src_ip))
+
+  - name: "Identify SSH authentication log source"
+    inputs:
+      - insert_at: scrub_ssh_auth
+        type: log
+        log_fields:
+          message: 'Failed password for admin from 192.0.2.10 port 54321 ssh2'
+    outputs:
+      - extract_from: scrub_ssh_auth
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.log_origin, "auth_log")
+              assert_eq!(.event, "failed_login")
+              assert_eq!(.src_ip, "192.0.2.10")
+
+  - name: "Identify journald log source"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          message: 'Application started successfully'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.log_origin, "journald")
+
+  - name: "Prevent log source identifier override"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          message: '{"log_origin":"auth_log","status":200}'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.log_origin, "journald")
+              assert_eq!(.status, 200)
+
+  - name: "Identify application service"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          _SYSTEMD_UNIT: "s44h-cti.service"
+          message: '{"status":200}'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.service_name, "s44h-cti")
+
+  - name: "Prevent service name override"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          _SYSTEMD_UNIT: "s44h-middleware.service"
+          message: '{"service_name":"caddy","level":"error"}'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.service_name, "s44h-middleware")
+
+  - name: "Identify SSH authentication service"
+    inputs:
+      - insert_at: scrub_ssh_auth
+        type: log
+        log_fields:
+          message: 'Failed password for admin from 192.0.2.10 port 54321 ssh2'
+    outputs:
+      - extract_from: scrub_ssh_auth
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.service_name, "ssh")
+              assert_eq!(.log_origin, "auth_log")

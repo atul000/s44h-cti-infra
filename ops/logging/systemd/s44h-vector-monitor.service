@@ -1,0 +1,21 @@
+[Unit]
+Description=S44H Vector Dropped Events Monitor
+After=s44h-vector.service
+
+[Service]
+Type=oneshot
+User=s44h-logs
+Group=s44h-logs
+
+ExecStart=/usr/local/libexec/s44h/check-vector-drops.sh
+
+StateDirectory=s44h-vector-monitor
+StateDirectoryMode=0700
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+StandardOutput=journal
+StandardError=journal
