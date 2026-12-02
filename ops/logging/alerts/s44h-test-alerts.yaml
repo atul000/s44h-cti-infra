@@ -350,3 +350,66 @@ groups:
           isPaused: false
           notification_settings:
             receiver: s44h-test-telegram
+        - uid: eg61tg7y58phcb
+          title: S44H - Log Ingestion Failure - TEST
+          condition: C
+          data:
+            - refId: A
+              queryType: instant
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: grafanacloud-logs
+              model:
+                datasource:
+                    type: loki
+                    uid: grafanacloud-logs
+                editorMode: code
+                expr: |-
+                    sum(count_over_time(
+                      {job="s44h-ingestion-test", environment="test"}
+                      [5m]
+                    )) or vector(0)
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                queryType: instant
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 1
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: Alerting
+          execErrState: Error
+          annotations:
+            description: No heartbeat logs have been received by Loki in the last 5 minutes. Check Vector service status, network connectivity and Loki ingestion. This is a synthetic test alert.
+            summary: S44H log ingestion failure detected
+          labels:
+            environment: test
+            project: s44h-cti
+            severity: page
+          isPaused: true
+          notification_settings:
+            receiver: s44h-test-telegram
