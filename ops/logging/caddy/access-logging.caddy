@@ -1,0 +1,21 @@
+(s44h_access_logging) {
+    log {
+        output stderr
+
+        format filter {
+            wrap json
+
+            fields {
+                request>headers delete
+                resp_headers delete
+                request>uri query {
+                    delete token
+                    delete access_token
+                    delete api_key
+                    delete password
+                    delete secret
+                }
+            }
+        }
+    }
+}

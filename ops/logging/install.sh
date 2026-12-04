@@ -119,7 +119,7 @@ if [[ "$EUID" -ne 0 ]]; then
 fi
 
 # Verify required commands.
-for command_name in install systemctl systemd-analyze id cmp df awk tar mktemp sha256sum stat ln dirname rm; do
+for command_name in install systemctl systemd-analyze id cmp df awk tar mktemp sha256sum stat ln dirname rm curl; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
         fail "Required command not found: $command_name"
     fi
@@ -141,6 +141,16 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)" ||
 SOURCE_SCRIPT="$SCRIPT_DIR/scripts/check-disk-usage.sh"
 SOURCE_SERVICE="$SCRIPT_DIR/systemd/s44h-disk-check.service"
 SOURCE_TIMER="$SCRIPT_DIR/systemd/s44h-disk-check.timer"
+
+# Vector dropped-event monitoring sources.
+VECTOR_MONITOR_SCRIPT="$SCRIPT_DIR/scripts/check-vector-drops.sh"
+VECTOR_MONITOR_SERVICE="$SCRIPT_DIR/systemd/s44h-vector-monitor.service"
+VECTOR_MONITOR_TIMER="$SCRIPT_DIR/systemd/s44h-vector-monitor.timer"
+
+# Application service monitoring sources.
+SERVICE_CHECK_SCRIPT="$SCRIPT_DIR/scripts/check-service-status.sh"
+SERVICE_CHECK_SERVICE="$SCRIPT_DIR/systemd/s44h-service-check.service"
+SERVICE_CHECK_TIMER="$SCRIPT_DIR/systemd/s44h-service-check.timer"
 
 # Vector installation sources.
 VECTOR_VERSION="0.62.0"
@@ -310,17 +320,33 @@ else
 fi
 
 # Check all required source files before installing anything.
-for source_file in "$SOURCE_SCRIPT" "$SOURCE_SERVICE" "$SOURCE_TIMER"; do
-    if [[ ! -f "$source_file" ]]; then
-        fail "Missing required file: $source_file"
+for source_file in \
+    "$SOURCE_SCRIPT" \
+    "$SOURCE_SERVICE" \
+    "$SOURCE_TIMER" \
+    "$VECTOR_MONITOR_SCRIPT" \
+    "$VECTOR_MONITOR_SERVICE" \
+    "$VECTOR_MONITOR_TIMER" \
+    "$SERVICE_CHECK_SCRIPT" \
+    "$SERVICE_CHECK_SERVICE" \
+    "$SERVICE_CHECK_TIMER"; do
+
+    if [[ ! -f "$source_file" || -L "$source_file" ]]; then
+        fail "Missing or unsafe source file: $source_file"
     fi
 done
 
-info "Disk-monitoring source files verified."
+info "All monitoring source files verified."
 
 
 # Check for conflicting systemd units before installing anything.
-for unit_name in s44h-disk-check.service s44h-disk-check.timer; do
+for unit_name in \
+    s44h-disk-check.service \
+    s44h-disk-check.timer \
+    s44h-vector-monitor.service \
+    s44h-vector-monitor.timer \
+    s44h-service-check.service \
+    s44h-service-check.timer; do
     target="/etc/systemd/system/$unit_name"
 
     if [[ -e "$target" || -L "$target" ]]; then
@@ -375,18 +401,29 @@ else
     fail "Grafana credentials are missing. Administrator must provision them securely before installation."
 fi
 
-# Protect existing monitoring script.
+# Protect existing monitoring scripts.
 TARGET_SCRIPT="/usr/local/libexec/s44h/check-disk-usage.sh"
+VECTOR_MONITOR_TARGET="/usr/local/libexec/s44h/check-vector-drops.sh"
+SERVICE_CHECK_TARGET="/usr/local/libexec/s44h/check-service-status.sh"
 
-if [[ -e "$TARGET_SCRIPT" || -L "$TARGET_SCRIPT" ]]; then
-    if [[ -L "$TARGET_SCRIPT" ]] ||
-       [[ ! -f "$TARGET_SCRIPT" ]] ||
-       ! cmp -s "$SOURCE_SCRIPT" "$TARGET_SCRIPT"; then
-        fail "Existing monitoring script is unsafe or differs: $TARGET_SCRIPT. Manual review required."
+for script_name in \
+    check-disk-usage.sh \
+    check-vector-drops.sh \
+    check-service-status.sh; do
+
+    source="$SCRIPT_DIR/scripts/$script_name"
+    target="/usr/local/libexec/s44h/$script_name"
+
+    if [[ -e "$target" || -L "$target" ]]; then
+        if [[ -L "$target" ]] ||
+           [[ ! -f "$target" ]] ||
+           ! cmp -s "$source" "$target"; then
+            fail "Existing monitoring script is unsafe or differs: $target. Manual review required."
+        fi
     fi
-fi
+done
 
-info "Existing monitoring script conflict check passed."
+info "Existing monitoring script conflict checks passed."
 
 # Verify existing Grafana credential file security.
 if [[ -f "$GRAFANA_ENV_TARGET" ]]; then
@@ -454,6 +491,42 @@ safe_install_file \
 
 info "Disk-monitoring files installed successfully."
 
+# Install Vector dropped-event monitoring files.
+safe_install_file \
+    "$VECTOR_MONITOR_SCRIPT" \
+    "$VECTOR_MONITOR_TARGET" \
+    0755
+
+safe_install_file \
+    "$VECTOR_MONITOR_SERVICE" \
+    "/etc/systemd/system/s44h-vector-monitor.service" \
+    0644
+
+safe_install_file \
+    "$VECTOR_MONITOR_TIMER" \
+    "/etc/systemd/system/s44h-vector-monitor.timer" \
+    0644
+
+info "Vector monitoring files installed successfully."
+
+# Install application service monitoring files.
+safe_install_file \
+    "$SERVICE_CHECK_SCRIPT" \
+    "$SERVICE_CHECK_TARGET" \
+    0755
+
+safe_install_file \
+    "$SERVICE_CHECK_SERVICE" \
+    "/etc/systemd/system/s44h-service-check.service" \
+    0644
+
+safe_install_file \
+    "$SERVICE_CHECK_TIMER" \
+    "/etc/systemd/system/s44h-service-check.timer" \
+    0644
+
+info "Application service monitoring files installed successfully."
+
  # Reload systemd to recognize the installed unit files.
 if ! systemctl daemon-reload; then
     fail "Failed to reload systemd."
@@ -462,10 +535,15 @@ fi
 info "Systemd configuration reloaded."
 
 # Verify the installed systemd unit files.
+# Verify the installed systemd unit files.
 if ! systemd-analyze verify \
     /etc/systemd/system/s44h-vector.service \
     /etc/systemd/system/s44h-disk-check.service \
-    /etc/systemd/system/s44h-disk-check.timer; then
+    /etc/systemd/system/s44h-disk-check.timer \
+    /etc/systemd/system/s44h-vector-monitor.service \
+    /etc/systemd/system/s44h-vector-monitor.timer \
+    /etc/systemd/system/s44h-service-check.service \
+    /etc/systemd/system/s44h-service-check.timer; then
     fail "Systemd unit verification failed."
 fi
 

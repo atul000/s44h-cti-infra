@@ -1,0 +1,17 @@
+[Unit]
+Description=S44H Application and Middleware Status Check
+
+[Service]
+Type=oneshot
+User=s44h-logs
+Group=s44h-logs
+
+ExecStart=/usr/local/libexec/s44h/check-service-status.sh
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+StandardOutput=journal
+StandardError=journal

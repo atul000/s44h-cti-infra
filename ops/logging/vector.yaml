@@ -12,6 +12,8 @@ sources:
   system_journal:
     type: journald
     include_units:
+      - s44h-service-check.service
+      - s44h-vector-monitor.service
       - s44h-cti.service
       - s44h-middleware.service
       - caddy.service
@@ -39,6 +41,8 @@ transforms:
       unit = to_string(._SYSTEMD_UNIT) ?? ""
 
       service_names = {
+        "s44h-service-check.service": "service-check",
+        "s44h-vector-monitor.service": "vector-monitor",
         "s44h-cti.service": "s44h-cti",
         "s44h-middleware.service": "s44h-middleware",
         "caddy.service": "caddy",
@@ -568,3 +572,39 @@ tests:
             source: |
               assert_eq!(.service_name, "ssh")
               assert_eq!(.log_origin, "auth_log")
+
+  - name: "Identify Vector monitoring service"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          _SYSTEMD_UNIT: "s44h-vector-monitor.service"
+          message: '{"level":"warn","check":"vector-drops","new_drops":50}'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.service_name, "vector-monitor")
+              assert_eq!(.level, "warn")
+              assert_eq!(.new_drops, 50)
+              assert_eq!(.log_origin, "journald")
+
+  - name: "Preserve service status monitoring logs"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          _SYSTEMD_UNIT: "s44h-service-check.service"
+          message: '{"level":"error","check":"service-status","target_service":"s44h-middleware.service","status":"failed"}'
+    outputs:
+      - extract_from: parse_and_scrub_journal
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.service_name, "service-check")
+              assert_eq!(.level, "error")
+              assert_eq!(.check, "service-status")
+              assert_eq!(.target_service, "s44h-middleware.service")
+              assert_eq!(.status, "failed")
+              assert_eq!(.log_origin, "journald")

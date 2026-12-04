@@ -1,0 +1,19 @@
+import access-logging.caddy
+
+viyuhsecurity.cloud, www.viyuhsecurity.cloud {
+    tls /etc/caddy/origin.crt /etc/caddy/origin.key
+    reverse_proxy 127.0.0.1:8443
+    encode gzip
+    header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+    import s44h_access_logging
+}
+
+viyuhsecurity.io, www.viyuhsecurity.io {
+    tls /etc/caddy/origin-io.crt /etc/caddy/origin-io.key
+    reverse_proxy 127.0.0.1:8443
+    encode gzip
+    header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+    import s44h_access_logging
+}

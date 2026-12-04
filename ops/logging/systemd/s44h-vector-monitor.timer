@@ -1,0 +1,11 @@
+[Unit]
+Description=Run S44H Vector monitoring every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=10s
+Unit=s44h-vector-monitor.service
+
+[Install]
+WantedBy=timers.target
