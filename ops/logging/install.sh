@@ -445,10 +445,13 @@ if [[ -f "$GRAFANA_ENV_TARGET" ]]; then
 fi
 
 # Validate Vector configuration before installing files.
-if ! "$VECTOR_BINARY" validate \
-    --no-environment \
-    --dangerously-allow-env-var-interpolation \
-    "$VECTOR_CONFIG"; then
+if ! GRAFANA_LOKI_URL=http://127.0.0.1:3100 \
+     GRAFANA_LOKI_USER=test \
+     GRAFANA_LOKI_TOKEN=test \
+     "$VECTOR_BINARY" validate \
+     --no-environment \
+     --dangerously-allow-env-var-interpolation \
+     "$VECTOR_CONFIG"; then
     fail "Vector configuration validation failed."
 fi
 
