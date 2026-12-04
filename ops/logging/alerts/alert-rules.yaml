@@ -1,0 +1,432 @@
+apiVersion: 1
+groups:
+    - orgId: 1
+      name: s44h-production-alerts
+      folder: S44H-CTI-Production
+      interval: 1m
+      rules:
+        - uid: s44h-prod-http-5xx
+          title: S44H - HTTP 5xx Error Rate
+          condition: C
+          data:
+            - refId: A
+              queryType: instant
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: grafanacloud-logs
+              model:
+                datasource:
+                    type: loki
+                    uid: grafanacloud-logs
+                editorMode: code
+                expr: |-
+                    100 *
+                    (
+                      sum(count_over_time(
+                        {job="s44h-cti",environment="production", service_name="caddy", log_origin="journald"} | json
+                        | status >= 500 | status < 600
+                        | __error__="" [5m]
+                      )) or vector(0)
+                    )
+                    /
+                    sum(count_over_time(
+                      {job="s44h-cti",environment="production", service_name="caddy", log_origin="journald"} | json
+                      | status >= 100 | status < 600
+                      | __error__="" [5m]
+                    ))
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                queryType: instant
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 1
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 1m
+          annotations:
+            description: The HTTP 5xx error rate has exceeded 1% within the last 5 minutes. Check Caddy access logs, application health, and middleware errors.
+            summary: 'High HTTP 5xx error rate detected'
+          labels:
+            environment: production
+            project: s44h-cti
+            severity: page
+          isPaused: true
+        - uid: s44h-prod-service-down
+          title: S44H - Service Down
+          condition: C
+          data:
+            - refId: A
+              queryType: instant
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: grafanacloud-logs
+              model:
+                datasource:
+                    type: loki
+                    uid: grafanacloud-logs
+                editorMode: code
+                expr: |-
+                    (
+                      sum(count_over_time(
+                        {job="s44h-cti", environment="production", service_name="s44h-cti", log_origin="journald"} [10m]
+                      )) or vector(0)
+                    )
+                    *
+                    (
+                      sum(count_over_time(
+                        {job="s44h-cti", environment="production", service_name="service-check", log_origin="journald"}
+                        | json
+                        | check="service-status"
+                        | target_service="s44h-middleware.service"
+                        | status="active"
+                        | __error__="" [3m]
+                      )) or vector(0)
+                    )
+                    *
+                    (
+                      (sum(count_over_time(
+                        {job="s44h-cti", environment="production", service_name="service-check", log_origin="journald"}
+                        | json
+                        | check="service-status"
+                        | level="error"
+                        | __error__="" [2m]
+                      )) or vector(0)) == bool 0
+                    )
+                hide: false
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                queryType: instant
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 1
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: NoData
+          execErrState: Error
+          annotations:
+            description: The application or middleware service has stopped reporting logs or a service status check has detected an inactive service. Check service status, Vector log collection, and Loki connectivity.
+            summary: 'S44H application service may be down'
+          labels:
+            environment: production
+            project: s44h-cti
+            severity: page
+          isPaused: true
+        - uid: s44h-prod-disk-usage
+          title: S44H - Disk Usage
+          condition: C
+          data:
+            - refId: A
+              queryType: instant
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: grafanacloud-logs
+              model:
+                datasource:
+                    type: loki
+                    uid: grafanacloud-logs
+                editorMode: code
+                expr: |-
+                    last_over_time(
+                      {job="s44h-cti", environment="production", service_name="disk-check", log_origin="journald"}
+                      | json
+                        | check="disk-usage"
+                      | unwrap usage_percent
+                      | __error__="" [5m]
+                    ) by (host)
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                queryType: instant
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 80
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: NoData
+          execErrState: Error
+          annotations:
+            description: Disk usage has exceeded the configured threshold of 80%. Check filesystem utilization, available disk space, and large log files.
+            summary: 'S44H disk usage exceeds 80%'
+          labels:
+            environment: production
+            project: s44h-cti
+            severity: warn
+          isPaused: true
+        - uid: s44h-prod-ssh-brute-force
+          title: S44H - SSH Brute Force
+          condition: C
+          data:
+            - refId: A
+              queryType: instant
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: grafanacloud-logs
+              model:
+                datasource:
+                    type: loki
+                    uid: grafanacloud-logs
+                editorMode: code
+                expr: |-
+                    sum by (src_ip) (
+                      count_over_time(
+                        {job="s44h-cti", environment="production", log_origin="auth_log"}
+                        | json
+                        | event="failed_login"
+                        | src_ip!=""
+                        | __error__="" [10m]
+                      )
+                    )
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                queryType: instant
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 20
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          annotations:
+            description: 'SSH failed login count for IP {{ $labels.src_ip }}: {{ $values.A.Value }} within the last 10 minutes. Alert threshold: more than 20 failed attempts. Review authentication logs and investigate suspicious activity.'
+            summary: 'SSH brute force activity detected'
+          labels:
+            environment: production
+            project: s44h-cti
+            severity: info
+          isPaused: true
+        - uid: s44h-prod-middleware-errors
+          title: S44H - Middleware Errors
+          condition: C
+          data:
+            - refId: A
+              queryType: instant
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: grafanacloud-logs
+              model:
+                datasource:
+                    type: loki
+                    uid: grafanacloud-logs
+                editorMode: code
+                expr: |-
+                    (
+                      sum(count_over_time(
+                        {job="s44h-cti", environment="production", service_name="s44h-middleware", log_origin="journald"}
+                        | json
+                        | level="error"
+                        | __error__="" [5m]
+                      )) or vector(0)
+                    )
+                    -
+                    (
+                      (
+                        sum(count_over_time(
+                          {job="s44h-cti", environment="production", service_name="s44h-middleware", log_origin="journald"}
+                          | json
+                          | level="error"
+                          | __error__="" [7d] offset 5m
+                        )) or vector(0)
+                      ) / 2016
+                    )
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                queryType: instant
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: NoData
+          execErrState: Error
+          annotations:
+            description: The middleware error count within the last 5 minutes has exceeded the seven-day historical average. Review middleware logs and investigate application errors.
+            summary: 'S44H middleware errors exceed seven-day baseline'
+          labels:
+            environment: production
+            project: s44h-cti
+            severity: warn
+          isPaused: true
+        - uid: s44h-prod-ingestion-failure
+          title: S44H - Log Ingestion Failure
+          condition: C
+          data:
+            - refId: A
+              queryType: instant
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: grafanacloud-logs
+              model:
+                datasource:
+                    type: loki
+                    uid: grafanacloud-logs
+                editorMode: code
+                expr: |-
+                    sum(count_over_time(
+                      {job="s44h-cti", environment="production", service_name="vector-monitor", log_origin="journald"}
+                      | json
+                      | check="vector-drops"
+                      | __error__="" [5m]
+                    )) or vector(0)
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                queryType: instant
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 1
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: Alerting
+          execErrState: Error
+          annotations:
+            description: No heartbeat logs have been received by Loki in the last 5 minutes. Check Vector service status, network connectivity and Loki ingestion.
+            summary: S44H log ingestion failure detected
+          labels:
+            environment: production
+            project: s44h-cti
+            severity: page
+          isPaused: true
