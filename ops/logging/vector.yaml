@@ -33,6 +33,9 @@ transforms:
   
   parse_and_scrub_journal:
     type: remap
+    drop_on_error: true
+    drop_on_abort: true
+    reroute_dropped: false
     inputs:
       - system_journal
     source: |
@@ -167,6 +170,9 @@ transforms:
 
   scrub_ssh_auth:
     type: remap
+    drop_on_error: true
+    drop_on_abort: true
+    reroute_dropped: false
     inputs:
       - ssh_auth_log
     source: |
@@ -608,3 +614,24 @@ tests:
               assert_eq!(.target_service, "s44h-middleware.service")
               assert_eq!(.status, "failed")
               assert_eq!(.log_origin, "journald")
+
+  - name: "Drop malformed SSH log on redaction failure"
+    inputs:
+      - insert_at: scrub_ssh_auth
+        type: log
+        log_fields:
+          message:
+            password: "dummy-sensitive-password"
+    no_outputs_from:
+      - scrub_ssh_auth
+
+  - name: "Drop malformed journal log on redaction failure"
+    inputs:
+      - insert_at: parse_and_scrub_journal
+        type: log
+        log_fields:
+          _SYSTEMD_UNIT: s44h-cti.service
+          message:
+            password: "dummy-sensitive-password"
+    no_outputs_from:
+      - parse_and_scrub_journal
