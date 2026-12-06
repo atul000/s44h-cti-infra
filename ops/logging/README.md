@@ -70,22 +70,37 @@ and direct integration with Grafana Cloud Loki.
 The following providers were evaluated based on
 pricing, retention, query capabilities and security.
 
+Prices were reviewed on December 6, 2026.
 All prices are in USD per month.
 
 | Provider | 5 GB/month | 50 GB/month | Retention | Query language |
 | --- | --- | --- | --- | --- |
 | Grafana Cloud Free | $0 | $0 | 14 days | LogQL |
-| Axiom Personal | $0 | Subject to storage limits | Up to 30 days | APL |
-| Better Stack | Usage-based | Usage-based | Configurable | SQL |
+| Axiom Personal / Cloud | $0 | $0 within free limits, otherwise $25+ | 30 days on Personal | APL |
+| Better Stack | Approx. $0.21 | Approx. $4.94 | 3 days assumed | SQL |
 | SigNoz Cloud | $49 | $49 | 15 days | SQL and query builder |
 
-Axiom has separate storage and query compute limits.
+Axiom Personal includes 500 GB of monthly data
+loading, 25 GB of storage and 10 GB-hours of
+query compute. The paid Cloud plan starts at $25
+per month.
 
-Better Stack provides a limited free ingestion
-allowance, with additional usage charged separately.
+Better Stack includes 3 GB of free monthly
+ingestion with three-day retention. Additional
+ingestion costs $0.10 per GB and retention costs
+$0.05 per GB per month at the selected regional rate.
 
-SigNoz Cloud includes $49 of usage in its monthly
-minimum subscription.
+The estimated Better Stack costs assume uniform
+ingestion, three-day retention and standard queries.
+Actual charges depend on region and usage.
+
+SigNoz Cloud has a minimum monthly charge of $49,
+which includes $49 of usage. Log ingestion costs
+$0.30 per GB with 15-day retention.
+
+Grafana Cloud provides the most predictable cost
+for the expected logging volume without requiring
+a paid subscription.
 
 ### Authentication and security
 
