@@ -639,3 +639,40 @@ while their values are masked before transmission.
 Redaction protects forwarded logs but does not
 remove sensitive information from the original
 server logs.
+
+## Notification routing
+
+Telegram is used for alert notifications.
+
+Three separate contact points and notification
+policies have been configured based on severity.
+
+| Severity | Contact point | Sound | Group wait | Group interval | Repeat interval |
+| --- | --- | --- | --- | --- | --- |
+| Page | s44h-page-telegram | Enabled | 0s | 1m | 15m |
+| Warn | s44h-warn-telegram | Silent | 30s | 5m | 2h |
+| Info | s44h-info-telegram | Silent | 1m | 10m | 12h |
+
+All three policies match the following labels:
+
+- project=s44h-cti
+- environment=production
+
+Each policy also matches its respective severity.
+
+Critical alerts have no additional grouping delay.
+Warning and informational alerts are configured
+to arrive silently to reduce unnecessary disruption.
+
+The existing test contact point remains separate
+from the production notification policies.
+
+Telegram credentials are stored in Grafana and
+must not be committed to the repository.
+
+The notification policies and timing settings
+have been verified in the Grafana interface.
+
+End-to-end routing tests and approval of production
+recipients are pending. Production alert rules
+must remain paused until deployment is approved.
