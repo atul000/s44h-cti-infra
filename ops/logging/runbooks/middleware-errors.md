@@ -43,6 +43,20 @@ error count with its historical baseline.
 
 Check the Error Log Tail panel for more details.
 
+In Grafana Explore, use the following query to
+inspect production middleware logs:
+
+    {job="s44h-cti", environment="production", service_name="s44h-middleware", log_origin="journald"}
+
+Review the error messages and compare their
+frequency with previous periods.
+
+Check the Log Ingestion Failure alert if recent
+middleware logs are missing.
+
+Missing logs should not be interpreted as an
+absence of middleware errors.
+
 ## 3. Real or flapping (under 2 minutes)
 
 Check whether the errors are still occurring
@@ -121,12 +135,17 @@ failures, delayed processing or poor user experience.
 The alert was tested using synthetic middleware
 error logs in Grafana.
 
+The seven-day baseline calculation was also
+tested using synthetic data.
+
 Both firing and recovery notifications were
 verified through Telegram.
 
-The 7-day baseline calculation was implemented,
-but a full 7 days of representative production
-history has not yet been validated.
+The production query has been executed in Grafana
+Explore without reported errors.
 
-Production log ingestion and baseline accuracy
-must be verified before relying on this alert.
+However, seven days of representative production
+history have not yet been collected and validated.
+
+The production alert remains paused until log
+ingestion and baseline accuracy are verified.

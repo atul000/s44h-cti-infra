@@ -2,12 +2,17 @@
 
 ## 1. What fired
 
-This alert is intended to detect when the application
-or middleware service stops running or stops sending
-logs for more than 10 minutes.
+This alert monitors the availability of both the
+S44H-CTI application and middleware services.
 
-It could be an actual service failure or an issue
-with the logging pipeline.
+The alert detects:
+
+- Missing application or middleware logs for 10 minutes.
+- Missing active service health checks for 3 minutes.
+- Service status errors reported within the last 2 minutes.
+
+This could indicate a service failure, a monitoring
+script failure or an interruption in the logging pipeline.
 
 Severity: Page
 
@@ -36,6 +41,22 @@ receiving logs, check Vector.
     systemctl status s44h-vector.service --no-pager
 
     journalctl -u s44h-vector.service --since "15 minutes ago" --no-pager
+
+Check whether the service health monitoring timer
+is running.
+
+    systemctl status s44h-service-check.timer --no-pager
+
+Review recent service health check results.
+
+    journalctl -u s44h-service-check.service --since "10 minutes ago" --no-pager
+
+In Grafana Explore, check the service health records:
+
+    {job="s44h-cti", environment="production", service_name="service-check"} | json
+
+Confirm that both monitored services are reporting
+an active status.
 
 ## 3. Real or flapping (under 2 minutes)
 
@@ -107,15 +128,21 @@ in extended downtime for users.
 
 ## Testing notes
 
-The missing-log alert was tested using synthetic
-service logs. Grafana correctly detected missing
-logs and returned to Normal when logs resumed.
+Missing-log detection was tested using synthetic
+service logs. Grafana detected missing logs and
+returned to Normal when logs resumed.
 
-The Telegram recovery notification was also verified.
+Telegram recovery notifications were also verified.
 
-The test rule is currently paused because synthetic
-logs are not being generated continuously.
+The service health monitoring script was tested
+locally using mocked service states, including
+active, inactive, failed and unknown.
 
-Actual service inactivity detection, middleware
-coverage and production monitoring still need
-to be validated.
+The production alert now includes both application
+services and their systemd health check results.
+
+The production rule remains paused until deployment
+and end-to-end validation are completed.
+
+Actual service failure detection on the production
+server has not yet been tested.

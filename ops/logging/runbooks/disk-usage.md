@@ -40,6 +40,24 @@ Review the latest disk measurements.
 Also check the latest disk usage value in Grafana
 and compare it with the actual server measurement.
 
+In Grafana Explore, use the following query to
+inspect production disk usage measurements:
+
+    {job="s44h-cti", environment="production", service_name="disk-check", log_origin="journald"} | json | check="disk-usage"
+
+Check the usage_percent field and the timestamp
+of the latest measurement.
+
+The monitoring timer runs approximately every minute.
+
+If recent measurements are missing, check the disk
+monitoring service, its timer and Vector.
+
+Also check the Log Ingestion Failure alert.
+
+Missing measurements should not be interpreted
+as healthy disk usage.
+
 ## 3. Real or flapping (under 2 minutes)
 
 Check the current disk usage directly using df.
@@ -109,14 +127,22 @@ application failures, lost logs or downtime.
 
 ## Testing notes
 
-The disk monitoring script was tested locally.
+The disk monitoring script was tested locally
+under normal usage, threshold breach and error
+conditions.
 
-Synthetic disk usage measurements were also used
-to verify the Grafana alert and its recovery.
+Synthetic disk usage measurements were used to
+verify the Grafana alert and its recovery.
 
-The test alert is currently paused because disk
-measurements are not being generated continuously.
+The production LogQL query has been executed
+in Grafana Explore without reported errors.
 
-No production disk was filled or modified during
-testing. Live monitoring still needs to be validated
-after the approved deployment.
+No production disk was intentionally filled
+or modified during testing.
+
+The production alert remains paused until the
+monitoring timer, filesystem access and log
+ingestion have been verified.
+
+Live disk monitoring and controlled alert
+testing remain pending.

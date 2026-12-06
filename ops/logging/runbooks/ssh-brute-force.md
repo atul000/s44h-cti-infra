@@ -20,7 +20,7 @@ Start by checking the recent SSH logs.
 
 Check failed login attempts in the authentication logs.
 
-    grep -E 'Failed password|Invalid user' /var/log/auth.log | tail -n 50
+    grep -E 'Failed password|Failed publickey|Invalid user' /var/log/auth.log | tail -n 50
 
 Check recent successful logins.
 
@@ -33,6 +33,20 @@ Check whether the SSH service is running.
 Open Grafana and check the source IP associated
 with the alert. Review the related authentication
 logs to understand what happened.
+
+In Grafana Explore, use the following query to
+review failed SSH authentication events:
+
+    {job="s44h-cti", environment="production", log_origin="auth_log"} | json | event="failed_login"
+
+Check the src_ip field to identify the source
+of the failed authentication attempts.
+
+If authentication logs are missing, investigate
+Vector and check the Log Ingestion Failure alert.
+
+A Normal SSH alert does not necessarily mean
+that authentication logs are being collected.
 
 ## 3. Real or flapping (under 2 minutes)
 
@@ -118,9 +132,20 @@ login events from a reserved test IP address.
 Grafana detected the events and sent a Telegram
 notification. Alert resolution was also verified.
 
-No actual SSH login attempts were performed
-against the production server.
+Vector SSH parsing has been tested using IPv4,
+IPv6 and successful authentication log samples.
 
-No Data is treated as Normal in the test rule.
-Production monitoring still requires independent
-verification of authentication log ingestion.
+No actual SSH login attempts were performed
+against the production server for alert testing.
+
+No Data is treated as Normal because failed
+authentication events may not always be present.
+
+A separate Log Ingestion Failure alert has been
+added to detect interruptions in the logging pipeline.
+
+This alert does not independently guarantee that
+authentication logs are being collected correctly.
+
+The production rule remains paused until deployment
+and end-to-end validation are completed.

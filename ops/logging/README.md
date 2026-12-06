@@ -448,6 +448,7 @@ runbooks directory.
 | High disk usage | disk-usage.md |
 | SSH brute force | ssh-brute-force.md |
 | Middleware errors | middleware-errors.md |
+| Log ingestion failure | log-ingestion-failure.md |
 
 Each runbook provides:
 
@@ -460,9 +461,6 @@ Each runbook provides:
 
 Production recovery actions must be reviewed and
 approved by the responsible engineer.
-
-A dedicated log ingestion failure runbook still
-needs to be added.
 
 ## Testing and validation
 

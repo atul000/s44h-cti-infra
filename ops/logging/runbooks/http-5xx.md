@@ -33,6 +33,26 @@ Also check the Grafana dashboard. Look at the request
 count, error rate and response latency. The Error Log
 Tail panel might help narrow down the issue.
 
+In Grafana Explore, use the following query to
+inspect production Caddy access logs:
+
+    {job="s44h-cti", environment="production", service_name="caddy", log_origin="journald"} | json
+
+To inspect HTTP 5xx responses specifically, use:
+
+    {job="s44h-cti", environment="production", service_name="caddy", log_origin="journald"} | json | status >= 500 | status < 600 | __error__=""
+
+Review the HTTP status code, request URI and
+response duration to identify affected endpoints.
+
+Sensitive headers and query parameter values
+are removed or redacted during log processing.
+
+If Caddy access logs are missing, check whether
+access logging is enabled and investigate Vector.
+
+Also check the Log Ingestion Failure alert.
+
 ## 3. Real or flapping (under 2 minutes)
 
 Before taking any action, check whether the errors
@@ -100,9 +120,24 @@ users experiencing errors for longer than necessary.
 
 ## Testing notes
 
-The alert was tested using synthetic HTTP requests
-in Grafana. The alert condition and Telegram
-notifications were verified in the test environment.
+The alert was tested using synthetic HTTP access
+logs submitted to Grafana Cloud Loki.
 
-Production access logging and end-to-end monitoring
-still need to be validated before deployment.
+The alert condition and Telegram notifications
+were verified in the test environment.
+
+The proposed Caddy access logging configuration
+was tested locally using sample HTTP requests.
+
+Removal of selected sensitive headers and query
+parameters was verified using dummy credentials.
+
+The production LogQL query has been executed
+in Grafana Explore without reported errors.
+
+The production alert remains paused until Caddy
+access logging, log ingestion and notification
+routing have been verified.
+
+End-to-end production HTTP monitoring has not
+yet been tested.
