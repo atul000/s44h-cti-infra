@@ -141,3 +141,21 @@ routing have been verified.
 
 End-to-end production HTTP monitoring has not
 yet been tested.
+
+## Threshold decision
+
+The HTTP error threshold is kept at 1% over
+a 5-minute window without a minimum request count.
+
+This allows the alert to detect failures even
+during periods of low application traffic.
+
+The trade-off is that a single failed request
+could trigger an alert when request volume is low.
+
+Engineers should check the total request count
+before deciding whether immediate intervention
+is necessary.
+
+The threshold can be reviewed after collecting
+representative production traffic data.

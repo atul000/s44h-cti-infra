@@ -149,3 +149,42 @@ history have not yet been collected and validated.
 
 The production alert remains paused until log
 ingestion and baseline accuracy are verified.
+
+## Production baseline assessment
+
+Date of assessment: December 6, 2026
+
+The middleware journal was inspected using the
+following read-only commands on the production VPS:
+
+    journalctl -u s44h-middleware.service --since "7 days ago" --no-pager -o cat | wc -l
+
+    journalctl -u s44h-middleware.service --since "7 days ago" --no-pager -o cat | grep -Eic 'error|exception|failed|timeout'
+
+    journalctl -u s44h-middleware.service --since "7 days ago" -p err --no-pager -o cat | wc -l
+
+Results:
+
+- Total log lines: 81
+- Error-related keyword matches: 0
+- Journal error-level entries: 0
+- Earliest available log: December 1, 2026
+- Latest available log: December 3, 2026
+
+The observed initial baseline is zero errors
+per five-minute window.
+
+The production alert compares the current
+five-minute error count against the historical
+seven-day average.
+
+With a zero baseline, a single detected error
+can trigger a warning.
+
+The available logs cover a limited activity
+period within the requested seven-day window.
+The baseline should therefore be reassessed
+after seven days of continuous log collection.
+
+Journal severity and keyword counts may also
+differ from Vector's parsed error-level counts.

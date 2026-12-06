@@ -56,6 +56,81 @@ the responsible engineer.
 All production alert rules are configured as paused.
 The installer does not automatically start services.
 
+## Agent selection
+
+Vector was selected because it supports journald,
+file-based log collection, structured log processing
+and sensitive data redaction before forwarding logs.
+
+It also supports disk buffering, internal metrics
+and direct integration with Grafana Cloud Loki.
+
+## Logging destination comparison
+
+The following providers were evaluated based on
+pricing, retention, query capabilities and security.
+
+All prices are in USD per month.
+
+| Provider | 5 GB/month | 50 GB/month | Retention | Query language |
+| --- | --- | --- | --- | --- |
+| Grafana Cloud Free | $0 | $0 | 14 days | LogQL |
+| Axiom Personal | $0 | Subject to storage limits | Up to 30 days | APL |
+| Better Stack | Usage-based | Usage-based | Configurable | SQL |
+| SigNoz Cloud | $49 | $49 | 15 days | SQL and query builder |
+
+Axiom has separate storage and query compute limits.
+
+Better Stack provides a limited free ingestion
+allowance, with additional usage charged separately.
+
+SigNoz Cloud includes $49 of usage in its monthly
+minimum subscription.
+
+### Authentication and security
+
+| Provider | Authentication | Write-only ingestion |
+| --- | --- | --- |
+| Grafana Cloud | Scoped access policy tokens | Supported |
+| Axiom | Dataset-scoped API tokens | Supported |
+| Better Stack | Source-specific ingestion tokens | Supported |
+| SigNoz Cloud | Ingestion keys | Supported |
+
+SSO availability depends on the provider and
+subscription plan. Enterprise SSO availability
+has not been independently verified.
+
+### Query performance
+
+Grafana Loki queries were successfully tested using
+synthetic logs in Grafana Explore.
+
+Axiom, Better Stack and SigNoz were evaluated
+through their published product documentation.
+
+Comparable numerical query performance benchmarks
+have not been established. Actual performance depends
+on data volume, query complexity and indexing.
+
+### Selected provider
+
+Grafana Cloud Loki was selected because its free
+tier supports up to 50 GB of monthly log ingestion
+with 14-day retention and does not require a credit card.
+
+It also provides integrated dashboards, alerting
+and scoped ingestion credentials, making it suitable
+for the current monitoring requirements.
+
+### References
+
+- https://grafana.com/pricing/
+- https://axiom.co/pricing
+- https://betterstack.com/pricing
+- https://signoz.io/pricing/
+
+
+
 ## Installation prerequisites
 
 The installer is designed for an Ubuntu Linux server
@@ -514,3 +589,53 @@ or intentionally disrupted during development.
 
 Production alert rules must remain paused until
 the required deployment checks are completed.
+
+## Threat model
+
+### Compromised service account
+
+If an attacker gains control of the s44h-logs
+account, they could read system journals,
+authentication logs and other files accessible
+through its group memberships.
+
+These logs may contain sensitive application
+information, IP addresses and credentials that
+have not yet been processed by Vector.
+
+The account can also read the Loki ingestion
+credentials and access its writable buffer directory.
+
+The service runs without root privileges and
+uses systemd security restrictions to reduce
+its access to the rest of the system.
+
+### Compromised ingestion token
+
+The Grafana token is restricted to logs:write.
+
+A stolen token could be used to submit unauthorized
+logs, generate misleading monitoring records or
+consume the available ingestion quota.
+
+The token does not grant permission to query
+stored logs or administer Grafana resources.
+
+A compromised token must be revoked and replaced.
+
+### Redaction example
+
+Before processing:
+
+    /api/users?token=abc123&email=user@example.com
+
+After Vector processing:
+
+    /api/users?token=[REDACTED]&email=[REDACTED]
+
+Parameter names are preserved for troubleshooting,
+while their values are masked before transmission.
+
+Redaction protects forwarded logs but does not
+remove sensitive information from the original
+server logs.
